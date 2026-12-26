@@ -43,6 +43,12 @@
       "description": "Minutes a GitHub Actions run or a PR's checks may stay queued before the agent is told.",
       "default": 10
     },
+    "foregroundWaitSeconds": {
+      "type": "number",
+      "title": "Longest foreground wait (seconds)",
+      "description": "Refuse a foreground command that only waits (sleep, an until/while loop with sleep, tail -f) for at least this long, and point the agent to run_in_background. 0 turns it off.",
+      "default": 30
+    },
     "autoTrackGitHub": {
       "type": "boolean",
       "title": "Track runs after push, merge and dispatch",

@@ -137,6 +137,7 @@ Set them in the config menu (`/config`, the **ci-watch** rows) or in `settings.j
 | `deployStallMinutes` | 20 | the same for deploys |
 | `ciStallMinutes` | 20 | a GitHub run or PR checks with no change |
 | `queueStallMinutes` | 10 | a GitHub run or PR checks still queued |
+| `foregroundWaitSeconds` | 30 | refuse a foreground command that only waits (`sleep`, `until … sleep`, `tail -f`) for at least this long; 0 turns it off |
 | `autoTrackGitHub` | true | find and track the runs after `git push`, `gh pr merge`, `gh workflow run` |
 | `wakeOnCiFinish` | true | tell the agent when tracked GitHub runs and PR checks end |
 

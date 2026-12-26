@@ -864,6 +864,90 @@ export const isWaitCommand = (command: string) =>
     command,
   )
 
+// ---------- foreground waits ----------
+
+/** Words that only read state: a command made of these and a wait does nothing but wait. */
+const READERS = new Set(
+  (
+    'cat head tail less grep egrep fgrep rg awk cut tr sort uniq wc jq echo printf date ls stat test [ [[ true false : break continue exit cd pwd ' +
+    'basename dirname cygpath ps pgrep tasklist fi done get-content get-date get-childitem test-path select-object select-string write-output write-host'
+  ).split(' '),
+)
+
+const secondsOf = (w: string | undefined) => {
+  const m = w?.match(/^(\d+(?:\.\d+)?)([smhd]?)$/)
+  return m ? Number(m[1]) * { '': 1, s: 1, m: 60, h: 3600, d: 86400 }[m[2] as '' | 's' | 'm' | 'h' | 'd'] : undefined
+}
+
+/** How often a `for` loop turns: `for i in $(seq 1 40)`, `{1..40}`, or a plain list. */
+function turnsOf(segment: string): number {
+  const seq = segment.match(/\$\(\s*seq\s+(\d+)(?:\s+(\d+))?\s*\)/)
+  if (seq) return seq[2] === undefined ? Number(seq[1]) : Number(seq[2]) - Number(seq[1]) + 1
+  const range = segment.match(/\{(\d+)\.\.(\d+)\}/)
+  if (range) return Number(range[2]) - Number(range[1]) + 1
+  return Math.max(1, tokensOf(segment).length - 3)
+}
+
+/**
+ * The longest a command that ONLY waits can block, in seconds (`Infinity` for an open `until`/`while`
+ * loop or `tail -f`); undefined when it also does work (starts, builds, edits, sends something) or
+ * when the reader is not sure. `sleep 60; cat log` only waits; `docker compose up -d; sleep 60; npm test` does not.
+ */
+export function pureWaitSeconds(command: string, depth = 0): number | undefined {
+  if (depth > 3 || command.includes('<<')) return undefined
+  const loops: number[] = []
+  let total = 0
+  for (const segment of segmentsOf(command)) {
+    const raw = tokensOf(segment)
+    while (/^(?:do|then|else|!)$/.test(raw[0] ?? '')) raw.shift()
+    const head = raw[0]
+    if (head === 'for') {
+      loops.push(turnsOf(segment))
+      continue
+    }
+    if (head === 'until' || head === 'while') loops.push(Infinity)
+    if (head === 'done') loops.pop()
+    if (/^(?:until|while|if|elif)$/.test(head ?? '')) raw.shift()
+
+    const at = raw.indexOf('timeout')
+    const cap = at >= 0 ? (raw.slice(at + 1).map(secondsOf).find(n => n !== undefined) ?? Infinity) : Infinity
+    const words = runWords(raw)
+    const base = (words[0] ?? ':').replace(/^.*[\\/]/, '').toLowerCase()
+    const times = loops.reduce((a, b) => a * b, 1)
+
+    let own = 0
+    if (base === 'sleep') {
+      const n = secondsOf(words[1])
+      if (n === undefined) return undefined
+      own = n
+    } else if (base === 'start-sleep') {
+      const n = secondsOf(words.slice(1).find(w => /^\d/.test(w)))
+      if (n === undefined || words.some(w => /^-m/i.test(w))) return undefined
+      own = n
+    } else if (/^(?:bash|sh)$/.test(base) && words[1] === '-c') {
+      const inner = pureWaitSeconds(words[2] ?? '', depth + 1)
+      if (inner === undefined) return undefined
+      own = inner
+    } else if (base === 'tail' && words.some(w => /^-[a-zA-Z]*[fF]$|^--follow/.test(w))) own = Infinity
+    else if (base === 'gh' && ((words[1] === 'run' && words[2] === 'watch') || (words[1] === 'pr' && words[2] === 'checks' && words.includes('--watch')))) own = Infinity
+    else if (!READERS.has(base)) return undefined
+    total += own === 0 ? 0 : Math.min(own, cap) * times
+  }
+  return total > 0 ? total : undefined
+}
+
+/** What the agent hears instead of a foreground wait it did not need. */
+export function waitDenial(command: string, limitSeconds: number): string | undefined {
+  const seconds = pureWaitSeconds(command)
+  if (seconds === undefined || seconds < limitSeconds) return undefined
+  const length = Number.isFinite(seconds) ? `up to ${Math.round(seconds)} s` : 'with no end of its own'
+  const why = `[ci-watch] Not run: this command only waits (${length}) and would block the session.`
+  if (ghRunOf(command) || prChecksOf(command)) return `${why} ci-watch tracks these checks now; mcp__ci-watch__status shows them, and by default you are told when they end. Do other work, or end your turn.`
+  return /[\\/]tasks[\\/][\w-]+\.output\b/.test(command)
+    ? `${why} It watches a background task, and a <task-notification> arrives by itself when that task ends. Do other work, or end your turn; read the output file once if you need the progress now.`
+    : `${why} Do other work meanwhile. If you need the signal, run the same command with run_in_background: true: a <task-notification> arrives when it ends.`
+}
+
 /** A GitHub Actions run named by a command: `gh run watch 123`, a runs URL. */
 export function ghRunOf(command: string): { runId: string; repo?: string } | undefined {
   let m = command.match(/github\.com\/([\w.-]+\/[\w.-]+)\/actions\/runs\/(\d+)/)

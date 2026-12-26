@@ -18,6 +18,7 @@ import {
   pushOf,
   taskEndOf,
   taskIdOf,
+  waitDenial,
   workflowRunOf,
 } from './parse'
 
@@ -45,6 +46,8 @@ type Config = {
   queueStallMs: number
   autoTrackGitHub: boolean
   wakeOnCiFinish: boolean
+  /** Refuse foreground commands that only wait at least this long; 0 lets them all through. */
+  waitLimitSeconds: number
 }
 
 const minutes = (v: unknown, fallback: number) => {
@@ -60,6 +63,7 @@ let cfg: Config = {
   queueStallMs: 10 * 60_000,
   autoTrackGitHub: true,
   wakeOnCiFinish: true,
+  waitLimitSeconds: 30,
 }
 
 // ---------- state ----------
@@ -637,6 +641,7 @@ export const register: Register = (on, options) => {
     queueStallMs: minutes(options.queueStallMinutes, 10),
     autoTrackGitHub: options.autoTrackGitHub !== false,
     wakeOnCiFinish: options.wakeOnCiFinish !== false,
+    waitLimitSeconds: typeof options.foregroundWaitSeconds === 'number' ? options.foregroundWaitSeconds : 30,
   }
 
   on('session.start', async ($, e, next) => {
@@ -700,6 +705,12 @@ export const register: Register = (on, options) => {
     if (gh) await trackGh($, gh.runId, { repo: gh.repo, cwd })
     const checks = prChecksOf(command)
     if (checks) await trackPr($, checks.pr, { repo: checks.repo, cwd })
+
+    // After the tracking above: a refused `gh run watch` is still followed, and its end wakes the agent.
+    if (!isBackground && cfg.waitLimitSeconds > 0) {
+      const deny = waitDenial(command, cfg.waitLimitSeconds)
+      if (deny !== undefined) return { deny }
+    }
 
     // A foreground command gets a card only once it has run for a while: quick checks stay out of the pane.
     const fgId = `fg:${e.tool_use_id}`

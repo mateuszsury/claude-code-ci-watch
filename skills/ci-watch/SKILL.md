@@ -30,6 +30,7 @@ The mod strips the prefixes docker, compose and `act` add (`tests-1  | `, `#7 0.
 
 ## Waiting
 
+- The mod refuses a foreground command that only waits for 30 s or longer. If you need such a signal, run the same command with `run_in_background: true`.
 - Do not use `sleep`, loops with `sleep`, or read the output file by hand to check progress. A background command sends a `<task-notification>` when it ends; `mcp__ci-watch__status` gives the live state.
 - While long tests run, do other work, or end your turn and tell the user what is running. The mod wakes you if something stalls.
 
