@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **No more blocking waits**: a foreground command that only waits for 30 s or longer (`sleep 60; cat log`, `until [ -s x.output ]; do sleep 10; done`, `timeout 590 tail -f log`, `gh run watch`) is refused with a message that says how the signal arrives instead. Commands that also start, build, test or send something are never refused. Option `foregroundWaitSeconds`, 0 turns it off.
+
 ## 0.2.0 (2026-11-20)
 
 - **GitHub runs found by themselves**: after `git push` to GitHub, `gh pr merge` and `gh workflow run`, the runs they started are looked up and tracked. All the runs of one push are one group, and the agent hears once, when the last one ends.
